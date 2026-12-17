@@ -1,0 +1,259 @@
+diff -ruN a/Makefile.miyoo b/Makefile.miyoo
+--- a/Makefile.miyoo	2026-12-17 19:07:27.917827543 +0300
++++ b/Makefile.miyoo	2026-12-17 19:07:27.927827543 +0300
+@@ -128,7 +128,7 @@
+ LINK := $(CXX)
+ DEF_FLAGS := -march=armv5te -mtune=arm926ej-s -fomit-frame-pointer
+ DEF_FLAGS += -ffunction-sections -fdata-sections
+-DEF_FLAGS += -I. -Ideps -Ideps/stb -DMIYOO=1 -DMIYOO -DDINGUX -MMD
++DEF_FLAGS += -I. -Ideps -Ideps/stb -DMIYOO=1 -DMIYOO -DDINGUX -DX8=1 -MMD
+ DEF_FLAGS += -Wall -Wno-unused-variable -flto
+ DEF_FLAGS += -std=gnu99 -D_GNU_SOURCE
+ LIBS := -ldl -lz -lrt -pthread -lasound
+diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
+--- a/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:07:27.917827543 +0300
++++ b/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:07:27.927827543 +0300
+@@ -72,6 +72,9 @@
+    retro_time_t last_frame_time;
+    retro_time_t ff_frame_time_min;
+    SDL_Surface *screen;
++#if defined(X8)
++   SDL_Surface *display;
++#endif
+    void (*scale_frame16)(sdl_rs90_video_t *vid,
+          uint16_t *src, unsigned width, unsigned height,
+          unsigned src_pitch);
+@@ -105,6 +108,137 @@
+    bool mode_valid;
+ };
+ 
++#if defined(X8)
++/* X8 output: sdl_rs90 renders into the 320x240 16bpp shadow surface
++ * (vid->screen); we then scale it 2x into a 640x480 landscape image
++ * centred in an 800x480 logical screen and rotate it 90 degrees
++ * counter-clockwise into the panel's native 480x800 32bpp framebuffer
++ * (same direction as fbcon=rotate:3 used by GMenu2X). */
++#define X8_PANEL_W 480
++#define X8_PANEL_H 800
++#define X8_OUT_W   (SDL_RS90_WIDTH * 2)
++#define X8_OUT_H   (SDL_RS90_HEIGHT * 2)
++#define X8_OFF_X   ((800 - X8_OUT_W) / 2)
++#define X8_OUT_Y0  ((X8_PANEL_H - X8_OUT_H) / 2)
++
++static Uint32 x8_rtab[32];
++static Uint32 x8_gtab[64];
++static Uint32 x8_btab[32];
++
++static unsigned x8_mask_shift(Uint32 mask)
++{
++   unsigned s = 0;
++   if (!mask)
++      return 0;
++   while (!(mask & 1))
++   {
++      mask >>= 1;
++      s++;
++   }
++   return s;
++}
++
++static void x8_init_tables(const SDL_PixelFormat *fmt)
++{
++   unsigned rs = x8_mask_shift(fmt->Rmask);
++   unsigned gs = x8_mask_shift(fmt->Gmask);
++   unsigned bs = x8_mask_shift(fmt->Bmask);
++   unsigned i;
++   for (i = 0; i < 32; i++)
++   {
++      Uint32 v = (i << 3) | (i >> 2);
++      x8_rtab[i] = v << rs;
++      x8_btab[i] = v << bs;
++   }
++   for (i = 0; i < 64; i++)
++      x8_gtab[i] = ((i << 2) | (i >> 4)) << gs;
++}
++
++static inline Uint32 x8_conv16(Uint16 p)
++{
++   return x8_rtab[p >> 11] | x8_gtab[(p >> 5) & 0x3f] | x8_btab[p & 0x1f];
++}
++
++static void x8_present(sdl_rs90_video_t *vid)
++{
++   SDL_Surface *src = vid->screen;
++   SDL_Surface *dst = vid->display;
++   Uint32 *dstpix;
++   int dpitch;
++   if (!src || !dst)
++      return;
++   if (SDL_MUSTLOCK(dst) && SDL_LockSurface(dst) < 0)
++      return;
++   dstpix = (Uint32*)dst->pixels;
++   dpitch = dst->pitch >> 2;
++   if (src->format->BitsPerPixel == 16)
++   {
++      const Uint16 *sp = (const Uint16*)src->pixels;
++      int spitch = src->pitch >> 1;
++      int sy0, sx0, sx, sy;
++      for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += 8)
++      {
++         int sy1 = sy0 + 8;
++         if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++         for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += 8)
++         {
++            int sx1 = sx0 + 8;
++            if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++            for (sx = sx0; sx < sx1; sx++)
++            {
++               Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
++               Uint32 *row_lo = row_hi - dpitch;
++               const Uint16 *col = sp + sx;
++               for (sy = sy0; sy < sy1; sy++)
++               {
++                  Uint32 v = x8_conv16(col[sy * spitch]);
++                  int dx = 2 * sy;
++                  row_hi[dx]     = v;
++                  row_hi[dx + 1] = v;
++                  row_lo[dx]     = v;
++                  row_lo[dx + 1] = v;
++               }
++            }
++         }
++      }
++   }
++   else
++   {
++      const Uint32 *sp = (const Uint32*)src->pixels;
++      int spitch = src->pitch >> 2;
++      int sy0, sx0, sx, sy;
++      for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += 8)
++      {
++         int sy1 = sy0 + 8;
++         if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++         for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += 8)
++         {
++            int sx1 = sx0 + 8;
++            if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++            for (sx = sx0; sx < sx1; sx++)
++            {
++               Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
++               Uint32 *row_lo = row_hi - dpitch;
++               const Uint32 *col = sp + sx;
++               for (sy = sy0; sy < sy1; sy++)
++               {
++                  Uint32 v = col[sy * spitch];
++                  int dx = 2 * sy;
++                  row_hi[dx]     = v;
++                  row_hi[dx + 1] = v;
++                  row_lo[dx]     = v;
++                  row_lo[dx + 1] = v;
++               }
++            }
++         }
++      }
++   }
++   if (SDL_MUSTLOCK(dst))
++      SDL_UnlockSurface(dst);
++   SDL_Flip(dst);
++}
++#endif
++
+ /* Image interpolation START */
+ 
+ static void sdl_rs90_scale_frame16_integer(sdl_rs90_video_t *vid,
+@@ -718,6 +852,13 @@
+    if (vid->osd_font)
+       bitmapfont_free_lut(vid->osd_font);
+ 
++#if defined(X8)
++   if (vid->screen)
++      SDL_FreeSurface(vid->screen);
++   vid->screen = NULL;
++   vid->display = NULL;
++#endif
++
+    free(vid);
+ }
+ 
+@@ -868,6 +1009,29 @@
+    vid->ff_frame_time_min = 16667;
+ #endif
+ 
++#if defined(X8)
++   vid->display = SDL_SetVideoMode(
++         X8_PANEL_W, X8_PANEL_H, 32, SDL_SWSURFACE);
++   if (!vid->display)
++   {
++      RARCH_ERR("[SDL1/X8] Failed to init panel surface: %s.\n", SDL_GetError());
++      goto error;
++   }
++   vid->screen = SDL_CreateRGBSurface(
++         SDL_SWSURFACE, SDL_RS90_WIDTH, SDL_RS90_HEIGHT,
++         video->rgb32 ? 32 : 16,
++         video->rgb32 ? vid->display->format->Rmask : 0x0000f800,
++         video->rgb32 ? vid->display->format->Gmask : 0x000007e0,
++         video->rgb32 ? vid->display->format->Bmask : 0x0000001f,
++         0);
++   if (!vid->screen)
++   {
++      RARCH_ERR("[SDL1/X8] Failed to create shadow surface: %s.\n", SDL_GetError());
++      goto error;
++   }
++   SDL_FillRect(vid->display, NULL, 0);
++   x8_init_tables(vid->display->format);
++#else
+    vid->screen = SDL_SetVideoMode(
+          SDL_RS90_WIDTH, SDL_RS90_HEIGHT,
+          video->rgb32 ? 32 : 16,
+@@ -878,6 +1042,7 @@
+       RARCH_ERR("[SDL1] Failed to init SDL surface: %s.\n", SDL_GetError());
+       goto error;
+    }
++#endif
+ 
+    vid->content_width   = SDL_RS90_WIDTH;
+    vid->content_height  = SDL_RS90_HEIGHT;
+@@ -1001,6 +1166,23 @@
+    }
+ 
+    /* Attempt to change video mode */
++#if defined(X8)
++   /* The X8 always renders into the fixed 320x240 shadow surface and
++    * rotates/scales it in x8_present(); do not recreate the SDL mode. */
++   (void)surface_flags;
++   if (unlikely(!vid->screen))
++   {
++      vid->mode_valid = false;
++   }
++   else
++   {
++      if ((vid->frame_padding_x > 0) ||
++          (vid->frame_padding_y > 0))
++         memset(vid->screen->pixels, 0,
++               vid->screen->pitch * vid->screen->h);
++      vid->mode_valid = true;
++   }
++#else
+    vid->screen = SDL_SetVideoMode(
+          SDL_RS90_WIDTH, SDL_RS90_HEIGHT,
+          rgb32 ? 32 : 16,
+@@ -1032,6 +1214,7 @@
+ 
+       vid->mode_valid = true;
+    }
++#endif
+ }
+ 
+ static void sdl_rs90_blit_frame16(sdl_rs90_video_t *vid,
+@@ -1180,7 +1363,11 @@
+    if (SDL_MUSTLOCK(vid->screen))
+       SDL_UnlockSurface(vid->screen);
+ 
++#if defined(X8)
++   x8_present(vid);
++#else
+    SDL_Flip(vid->screen);
++#endif
+ 
+    return true;
+ }

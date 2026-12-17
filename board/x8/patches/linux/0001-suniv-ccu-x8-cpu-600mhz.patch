@@ -1,0 +1,31 @@
+diff -ruN a/drivers/clk/sunxi-ng/ccu-suniv-f1c100s.c b/drivers/clk/sunxi-ng/ccu-suniv-f1c100s.c
+--- a/drivers/clk/sunxi-ng/ccu-suniv-f1c100s.c	2026-12-17 19:07:53.127826391 +0300
++++ b/drivers/clk/sunxi-ng/ccu-suniv-f1c100s.c	2026-12-17 19:07:53.137826391 +0300
+@@ -4,6 +4,7 @@
+  *
+  */
+ 
++#include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
+@@ -558,6 +559,19 @@
+ 	ccu_mux_notifier_register(pll_cpu_clk.common.hw.clk,
+ 				  &suniv_cpu_nb);
+ 
++	/* X8: run the CPU at 600 MHz instead of the 408 MHz default.
++	 * The F1C100S PLL is rate-changeable through the notifiers above;
++	 * 600 MHz is the documented overclock ceiling for this SoC. */
++	{
++		struct clk *x8_cpu_pll = clk_hw_get_clk(&pll_cpu_clk.common.hw, "x8-cpu");
++		if (!IS_ERR(x8_cpu_pll)) {
++			int err = clk_set_rate(x8_cpu_pll, 600000000);
++			if (err)
++				dev_warn(&pdev->dev, "x8: failed to set CPU PLL to 600 MHz: %d\n", err);
++			clk_put(x8_cpu_pll);
++		}
++	}
++
+ 	return 0;
+ }
+ 
