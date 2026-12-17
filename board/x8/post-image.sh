@@ -6,6 +6,11 @@ GENIMAGE_TMP="${BUILD_DIR}/genimage.tmp"
 
 rm -rf "${GENIMAGE_TMP}"
 
+MAIN_IMG="${BINARIES_DIR}/main.img"
+rm -f "${MAIN_IMG}"
+truncate -s 771M "${MAIN_IMG}"
+mkfs.ext4 -F -q -L MAIN -d "${BINARIES_DIR}/main" "${MAIN_IMG}"
+
 genimage \
   --rootpath "${TARGET_DIR}" \
   --tmppath "${GENIMAGE_TMP}" \

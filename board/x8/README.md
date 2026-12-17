@@ -45,21 +45,39 @@ with the internal Buildroot toolchain (GCC 10.3.0, musl 1.2.2, Linux headers
   --disable-cpufreq`), installed to `/mnt/gmenu2x/gmenu2x` with its
   800x480 skin/translations under `/usr/share/gmenu2x`;
 - rootfs overlay `../rootfs-x8/rootfs` (X8 `/etc/inittab`,
-  `/etc/init.d/rcS`, `/etc/main`, `/sbin/poweroff`, `/sbin/reboot`);
+  `/etc/init.d/rcS`, `/etc/main`, `/sbin/poweroff`, `/sbin/reboot`,
+  `/usr/sbin/x8-firstboot`);
 - `board/x8/post-build.sh` installs DejaVuSansCondensed into
   `/usr/share/fonts/truetype/dejavu/` (path expected by GMenu2X), sets
-  `backlightTimeout=0`, and stages `extlinux/extlinux.conf` + `options.cfg`
+  `backlightTimeout=0`, stages `/mnt` contents (GMenu2X binary, `.volume.conf`,
+  empty `apps/emus/games/roms` dirs and the "Expand MAIN (EXT4)" link) into
+  `$BINARIES_DIR/main`, and stages `extlinux/extlinux.conf` + `options.cfg`
   for the boot partition;
-- ext4 rootfs image (`rootfs.ext4`, label `rootfs`, 381 MiB) and SD image
+- e2fsprogs (`mke2fs`, `e2fsck`, `resize2fs`) and util-linux (`sfdisk`,
+  `blkid`, `partx`, `blockdev`) added to the target for native EXT4
+  maintenance;
+- ext4 rootfs image (`rootfs.ext4`, label `rootfs`, 381 MiB), ext4 MAIN
+  image (`main.img`, label `MAIN`, 771 MiB, populated) and SD image
   `x8-buildroot.img` (MBR):
   - U-Boot at offset 0x2000 (not in partition table);
   - p1 FAT32 `BOOT`, 64 MiB (start sector 2048): `zImage`,
     `suniv-f1c100s-x8.dtb`, `extlinux/extlinux.conf`, `options.cfg`;
   - p2 ext4 `rootfs`, 381 MiB (start 133120), mounted as `/dev/mmcblk1p2`;
   - p3 swap, 256 MiB (start 913408);
-  - p4 empty partition, 771 MiB (start 1437696); not mounted by this minimal
-    rootfs (reserved for compatibility with the MiyooCFW MAIN layout);
-- `board/x8/post-image.sh` runs `genimage`, then creates
+  - p4 ext4 `MAIN`, 771 MiB in the image (start 1437696), mounted at `/mnt`;
+    `/roms` is a symlink to `/mnt/roms`; no Btrfs anywhere;
+- `/usr/sbin/x8-firstboot` runs as a sysinit before `/etc/main`:
+  - verifies p4 is ext4 and formats it with `mke2fs -t ext4` if unformatted;
+    mounts it at `/mnt`;
+  - on first boot grows p4 to the end of the SD card with
+    `sfdisk --force --no-reread -N 4`, refreshes the table with `partx -u`
+    and runs `resize2fs` online (MBR, last partition; idempotent marker
+    `/mnt/.firstboot.completed`);
+  - the GMenu2X link "Expand MAIN (EXT4)" runs `x8-firstboot expand`, which
+    schedules the same growth for the next boot via
+    `/etc/x8-expand-main.request`;
+- `board/x8/post-image.sh` creates `main.img` (`truncate -s 771M` +
+  `mkfs.ext4 -d "$BINARIES_DIR/main" -L MAIN`), runs `genimage`, then creates
   `x8-buildroot.img.gz` and `SHA256SUMS`.
 
 ### Build
