@@ -1,13 +1,13 @@
-# X8 Buildroot fork (`buildroot_x8`)
+# X8 Buildroot configuration (`buildroot_x8`)
 
 Fork of [MiyooCFW/buildroot](https://github.com/MiyooCFW/buildroot) (Buildroot
 2022.02.9) for the X8 handheld (Allwinner F1C100s / ARM926EJ-S).
 
 ## Toolchain sync with X8 musl SDK
 
-`configs/x8_musl_sdk_defconfig` is synchronized with the prebuilt musl SDK
-used for the X8 port (`MiyooCFW/toolchain` tag `v2.0.0`, commit `f028c30`,
-reported by GCC as `Buildroot -gf028c30`):
+`configs/x8_musl_sdk_defconfig` reproduces the prebuilt musl SDK used for the
+X8 port (`MiyooCFW/toolchain` tag `v2.0.0`, commit `f028c30`, reported by GCC
+as `Buildroot -gf028c30`):
 
 | Option | Value |
 |---|---|
@@ -28,17 +28,63 @@ GCC 10.3.0 carries the same no-PIC libgcc patches as the original SDK source
 10.4.0; select the `gcc 10.3 (X8 SDK sync)` choice via
 `BR2_GCC_VERSION_10_3=y`.
 
-Build the SDK (Linux/WSL host):
+## Full X8 firmware image (`configs/x8_musl_defconfig`)
+
+`configs/x8_musl_defconfig` builds a bootable X8 firmware image end-to-end
+with the internal Buildroot toolchain (GCC 10.3.0, musl 1.2.2, Linux headers
+4.14; shared libraries for the target rootfs):
+
+- Linux kernel `kernel_x8` commit `ad54a5a31...`, `x8_defconfig`, DTS
+  `allwinner/suniv-f1c100s-x8` (GitHub archive tarball);
+- U-Boot `uboot_x8` commit `d1960099...`, `x8_sd_defconfig`, SPL
+  `u-boot-sunxi-with-spl.bin` (GitHub archive tarball);
+- BusyBox (BusyBox init), SDL 1.2.15 (fbcon + OSS audio), SDL_ttf, freetype,
+  libpng, DejaVu fonts;
+- `package/gmenu2x-x8`: our `GMenu2X_X8` fork built from the sibling
+  `../GMenu2X_X8` submodule (`--enable-platform=x8 --disable-inotify
+  --disable-cpufreq`), installed to `/mnt/gmenu2x/gmenu2x` with its
+  800x480 skin/translations under `/usr/share/gmenu2x`;
+- rootfs overlay `../rootfs-x8/rootfs` (X8 `/etc/inittab`,
+  `/etc/init.d/rcS`, `/etc/main`, `/sbin/poweroff`, `/sbin/reboot`);
+- `board/x8/post-build.sh` installs DejaVuSansCondensed into
+  `/usr/share/fonts/truetype/dejavu/` (path expected by GMenu2X), sets
+  `backlightTimeout=0`, and stages `extlinux/extlinux.conf` + `options.cfg`
+  for the boot partition;
+- ext4 rootfs image (`rootfs.ext4`, label `rootfs`, 381 MiB) and SD image
+  `x8-buildroot.img` (MBR):
+  - U-Boot at offset 0x2000 (not in partition table);
+  - p1 FAT32 `BOOT`, 64 MiB (start sector 2048): `zImage`,
+    `suniv-f1c100s-x8.dtb`, `extlinux/extlinux.conf`, `options.cfg`;
+  - p2 ext4 `rootfs`, 381 MiB (start 133120), mounted as `/dev/mmcblk1p2`;
+  - p3 swap, 256 MiB (start 913408);
+  - p4 empty partition, 771 MiB (start 1437696); not mounted by this minimal
+    rootfs (reserved for compatibility with the MiyooCFW MAIN layout);
+- `board/x8/post-image.sh` runs `genimage`, then creates
+  `x8-buildroot.img.gz` and `SHA256SUMS`.
+
+### Build
+
+Run from the superproject checkout with the X8 submodules initialized
+(`GMenu2X_X8`, `buildroot_x8`, `rootfs-x8`, and `kernel_x8`/`uboot_x8` are
+pinned by commit in the defconfig/tarball URLs):
 
 ```sh
-make x8_musl_sdk_defconfig
-make sdk
+cd buildroot_x8
+make x8_musl_defconfig
+make
 ```
 
-Expected output:
-`output/images/arm-buildroot-linux-musleabi_sdk-buildroot.tar.gz`.
+Output files in `output/images/`: `x8-buildroot.img`, `x8-buildroot.img.gz`,
+`SHA256SUMS`, `zImage`, `suniv-f1c100s-x8.dtb`,
+`u-boot-sunxi-with-spl.bin`, `rootfs.ext4`.
 
-Note: this initial config reproduces the toolchain only. The full X8 rootfs /
-kernel / U-Boot Buildroot integration is a later step; the current
-`files/miyoo-cfw-x8/rootfs-x8/build-miyoo-x8.sh` pipeline continues to use the
-prebuilt MiyooCFW 2.0 musl rootfs + this SDK.
+Notes:
+- The buildroot build itself needs Linux/WSL (case-sensitive FS); on Windows
+  work in WSL.
+- `BR2_ROOTFS_OVERLAY="../rootfs-x8/rootfs"` and
+  `GMENU2X_X8_SITE=$(TOPDIR)/../GMenu2X_X8` expect the sibling X8
+  submodules of the `files/miyoo-cfw-x8` superproject (or equivalent
+  symlinks).
+- `x8_musl_sdk_defconfig` (static SDK) and the firmware defconfig share GCC
+  10.3.0/musl 1.2.2/ARM926EJ-S configuration; only library linkage differs
+  (static SDK vs shared firmware rootfs).

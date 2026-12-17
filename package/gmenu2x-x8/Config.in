@@ -1,0 +1,9 @@
+config BR2_PACKAGE_GMENU2X_X8
+	bool "gmenu2x-x8"
+	depends on BR2_PACKAGE_SDL
+	select BR2_PACKAGE_SDL_TTF
+	select BR2_PACKAGE_LIBPNG
+	select BR2_PACKAGE_FREETYPE
+	help
+	  GMenu2X fork for the X8 handheld (Hedzin/GMenu2X_X8, x8-port).
+	  Built from the sibling ../GMenu2X_X8 submodule.

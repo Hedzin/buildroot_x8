@@ -28,3 +28,7 @@ menu "Apps"
 	source "package/miyoo/sdlbook/Config.in"
 	source "package/miyoo/joymap/Config.in"
 endmenu
+
+menu "X8"
+	source "package/gmenu2x-x8/Config.in"
+endmenu
