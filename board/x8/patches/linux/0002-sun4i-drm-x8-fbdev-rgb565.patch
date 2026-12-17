@@ -1,0 +1,13 @@
+diff -ruN a/drivers/gpu/drm/sun4i/sun4i_drv.c b/drivers/gpu/drm/sun4i/sun4i_drv.c
+--- a/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-17 19:34:16.048146630 +0300
++++ b/drivers/gpu/drm/sun4i/sun4i_drv.c	2026-12-17 19:34:16.058146622 +0300
+@@ -111,7 +111,8 @@
+ 	if (ret)
+ 		goto finish_poll;
+ 
+-	drm_fbdev_dma_setup(drm, 32);
++	/* X8: RGB565 framebuffer halves CPU->DRAM bandwidth for software rotation. */
++	drm_fbdev_dma_setup(drm, 16);
+ 
+ 	dev_set_drvdata(dev, drm);
+ 

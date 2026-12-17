@@ -1,6 +1,6 @@
 diff -ruN a/Makefile.miyoo b/Makefile.miyoo
---- a/Makefile.miyoo	2026-12-17 19:07:27.917827543 +0300
-+++ b/Makefile.miyoo	2026-12-17 19:07:27.927827543 +0300
+--- a/Makefile.miyoo	2026-12-17 19:35:47.138142718 +0300
++++ b/Makefile.miyoo	2026-12-17 19:35:47.138142718 +0300
 @@ -128,7 +128,7 @@
  LINK := $(CXX)
  DEF_FLAGS := -march=armv5te -mtune=arm926ej-s -fomit-frame-pointer
@@ -11,9 +11,19 @@ diff -ruN a/Makefile.miyoo b/Makefile.miyoo
  DEF_FLAGS += -std=gnu99 -D_GNU_SOURCE
  LIBS := -ldl -lz -lrt -pthread -lasound
 diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
---- a/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:07:27.917827543 +0300
-+++ b/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:07:27.927827543 +0300
-@@ -72,6 +72,9 @@
+--- a/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:35:47.138142718 +0300
++++ b/gfx/drivers/sdl_rs90_gfx.c	2026-12-17 19:35:47.148142722 +0300
+@@ -19,6 +19,9 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <stdio.h>
++#include <time.h>
++#include <unistd.h>
+ 
+ #include <SDL/SDL.h>
+ #include <SDL/SDL_video.h>
+@@ -72,6 +75,9 @@
     retro_time_t last_frame_time;
     retro_time_t ff_frame_time_min;
     SDL_Surface *screen;
@@ -23,7 +33,7 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
     void (*scale_frame16)(sdl_rs90_video_t *vid,
           uint16_t *src, unsigned width, unsigned height,
           unsigned src_pitch);
-@@ -105,6 +108,137 @@
+@@ -105,6 +111,269 @@
     bool mode_valid;
  };
  
@@ -31,8 +41,10 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
 +/* X8 output: sdl_rs90 renders into the 320x240 16bpp shadow surface
 + * (vid->screen); we then scale it 2x into a 640x480 landscape image
 + * centred in an 800x480 logical screen and rotate it 90 degrees
-+ * counter-clockwise into the panel's native 480x800 32bpp framebuffer
-+ * (same direction as fbcon=rotate:3 used by GMenu2X). */
++ * counter-clockwise into the panel's native 480x800 framebuffer.
++ * The DRM fbdev is RGB565 (16bpp): 615KB per active frame instead of
++ * 1.2MB at 32bpp, which matters a lot on the ARM926 memory bus.
++ * A 32bpp display is still supported as a fallback. */
 +#define X8_PANEL_W 480
 +#define X8_PANEL_H 800
 +#define X8_OUT_W   (SDL_RS90_WIDTH * 2)
@@ -78,44 +90,133 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
 +   return x8_rtab[p >> 11] | x8_gtab[(p >> 5) & 0x3f] | x8_btab[p & 0x1f];
 +}
 +
++static double x8_now_ms(void)
++{
++   struct timespec ts;
++   clock_gettime(CLOCK_MONOTONIC, &ts);
++   return ts.tv_sec * 1000.0 + ts.tv_nsec / 1000000.0;
++}
++
++/* Optional performance log: enabled only while /mnt/ra_perf.on exists. */
++static int x8_perf_enabled(void)
++{
++   static int enabled = -1;
++   if (enabled < 0)
++      enabled = (access("/mnt/ra_perf.on", F_OK) == 0) ? 1 : 0;
++   return enabled;
++}
++
++static void x8_perf_sample(double t_start, double t_end)
++{
++   static unsigned long frames;
++   static double acc_present_ms;
++   static double last_start;
++
++   if (!x8_perf_enabled())
++      return;
++   acc_present_ms += t_end - t_start;
++   frames++;
++   if (last_start > 0.0 && frames >= 120)
++   {
++      double elapsed = t_start - last_start;
++      FILE *f = fopen("/mnt/ra_perf.log", "a");
++      if (f)
++      {
++         fprintf(f, "frames=%lu avg_interval=%.2f ms fps=%.2f present_avg=%.2f ms\n",
++               frames, elapsed / (frames - 1),
++               elapsed > 0.0 ? 1000.0 * (frames - 1) / elapsed : 0.0,
++               acc_present_ms / frames);
++         fclose(f);
++      }
++      frames = 0;
++      acc_present_ms = 0.0;
++      last_start = t_start;
++      return;
++   }
++   if (last_start <= 0.0)
++      last_start = t_start;
++}
++
 +static void x8_present(sdl_rs90_video_t *vid)
 +{
 +   SDL_Surface *src = vid->screen;
 +   SDL_Surface *dst = vid->display;
-+   Uint32 *dstpix;
-+   int dpitch;
++   int perf = x8_perf_enabled();
++   double t_start = perf ? x8_now_ms() : 0.0;
++
 +   if (!src || !dst)
 +      return;
 +   if (SDL_MUSTLOCK(dst) && SDL_LockSurface(dst) < 0)
 +      return;
-+   dstpix = (Uint32*)dst->pixels;
-+   dpitch = dst->pitch >> 2;
-+   if (src->format->BitsPerPixel == 16)
++
++   if (dst->format->BytesPerPixel == 2)
 +   {
-+      const Uint16 *sp = (const Uint16*)src->pixels;
-+      int spitch = src->pitch >> 1;
-+      int sy0, sx0, sx, sy;
-+      for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += 8)
++      /* RGB565 panel framebuffer: write packed pairs of identical pixels. */
++      const int T = 32;
++      int dpitch = dst->pitch >> 1;
++      Uint16 *dp = (Uint16*)dst->pixels;
++      if (src->format->BytesPerPixel == 2)
 +      {
-+         int sy1 = sy0 + 8;
-+         if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
-+         for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += 8)
++         const Uint16 *sp = (const Uint16*)src->pixels;
++         int spitch = src->pitch >> 1;
++         int sy0, sx0, sx, sy;
++         for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += T)
 +         {
-+            int sx1 = sx0 + 8;
-+            if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
-+            for (sx = sx0; sx < sx1; sx++)
++            int sy1 = sy0 + T;
++            if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++            for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += T)
 +            {
-+               Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
-+               Uint32 *row_lo = row_hi - dpitch;
-+               const Uint16 *col = sp + sx;
-+               for (sy = sy0; sy < sy1; sy++)
++               int sx1 = sx0 + T;
++               if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++               for (sx = sx0; sx < sx1; sx++)
 +               {
-+                  Uint32 v = x8_conv16(col[sy * spitch]);
-+                  int dx = 2 * sy;
-+                  row_hi[dx]     = v;
-+                  row_hi[dx + 1] = v;
-+                  row_lo[dx]     = v;
-+                  row_lo[dx + 1] = v;
++                  int rhi = X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx);
++                  Uint32 *row_hi = (Uint32*)(dp + (size_t)rhi * dpitch);
++                  Uint32 *row_lo = row_hi - (dpitch >> 1);
++                  const Uint16 *col = sp + sx;
++                  for (sy = sy0; sy < sy1; sy++)
++                  {
++                     Uint32 v = col[sy * spitch];
++                     v |= v << 16;
++                     row_hi[sy] = v;
++                     row_lo[sy] = v;
++                  }
++               }
++            }
++         }
++      }
++      else
++      {
++         const Uint32 *sp = (const Uint32*)src->pixels;
++         int spitch = src->pitch >> 2;
++         unsigned rs = x8_mask_shift(src->format->Rmask);
++         unsigned gs = x8_mask_shift(src->format->Gmask);
++         unsigned bs = x8_mask_shift(src->format->Bmask);
++         int sy0, sx0, sx, sy;
++         for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += T)
++         {
++            int sy1 = sy0 + T;
++            if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++            for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += T)
++            {
++               int sx1 = sx0 + T;
++               if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++               for (sx = sx0; sx < sx1; sx++)
++               {
++                  int rhi = X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx);
++                  Uint32 *row_hi = (Uint32*)(dp + (size_t)rhi * dpitch);
++                  Uint32 *row_lo = row_hi - (dpitch >> 1);
++                  const Uint32 *col = sp + sx;
++                  for (sy = sy0; sy < sy1; sy++)
++                  {
++                     Uint32 p = col[sy * spitch];
++                     Uint32 v = (((p >> rs) & 0xff) >> 3) << 11
++                              | (((p >> gs) & 0xff) >> 2) << 5
++                              | (((p >> bs) & 0xff) >> 3);
++                     v |= v << 16;
++                     row_hi[sy] = v;
++                     row_lo[sy] = v;
++                  }
 +               }
 +            }
 +         }
@@ -123,45 +224,86 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
 +   }
 +   else
 +   {
-+      const Uint32 *sp = (const Uint32*)src->pixels;
-+      int spitch = src->pitch >> 2;
-+      int sy0, sx0, sx, sy;
-+      for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += 8)
++      /* 32bpp panel framebuffer fallback (old kernel fbdev). */
++      const int T = 32;
++      Uint32 *dstpix = (Uint32*)dst->pixels;
++      int dpitch = dst->pitch >> 2;
++      if (src->format->BytesPerPixel == 2)
 +      {
-+         int sy1 = sy0 + 8;
-+         if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
-+         for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += 8)
++         const Uint16 *sp = (const Uint16*)src->pixels;
++         int spitch = src->pitch >> 1;
++         int sy0, sx0, sx, sy;
++         for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += T)
 +         {
-+            int sx1 = sx0 + 8;
-+            if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
-+            for (sx = sx0; sx < sx1; sx++)
++            int sy1 = sy0 + T;
++            if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++            for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += T)
 +            {
-+               Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
-+               Uint32 *row_lo = row_hi - dpitch;
-+               const Uint32 *col = sp + sx;
-+               for (sy = sy0; sy < sy1; sy++)
++               int sx1 = sx0 + T;
++               if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++               for (sx = sx0; sx < sx1; sx++)
 +               {
-+                  Uint32 v = col[sy * spitch];
-+                  int dx = 2 * sy;
-+                  row_hi[dx]     = v;
-+                  row_hi[dx + 1] = v;
-+                  row_lo[dx]     = v;
-+                  row_lo[dx + 1] = v;
++                  Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
++                  Uint32 *row_lo = row_hi - dpitch;
++                  const Uint16 *col = sp + sx;
++                  for (sy = sy0; sy < sy1; sy++)
++                  {
++                     Uint32 v = x8_conv16(col[sy * spitch]);
++                     int dx = 2 * sy;
++                     row_hi[dx]     = v;
++                     row_hi[dx + 1] = v;
++                     row_lo[dx]     = v;
++                     row_lo[dx + 1] = v;
++                  }
++               }
++            }
++         }
++      }
++      else
++      {
++         const Uint32 *sp = (const Uint32*)src->pixels;
++         int spitch = src->pitch >> 2;
++         int sy0, sx0, sx, sy;
++         for (sy0 = 0; sy0 < SDL_RS90_HEIGHT; sy0 += T)
++         {
++            int sy1 = sy0 + T;
++            if (sy1 > SDL_RS90_HEIGHT) sy1 = SDL_RS90_HEIGHT;
++            for (sx0 = 0; sx0 < SDL_RS90_WIDTH; sx0 += T)
++            {
++               int sx1 = sx0 + T;
++               if (sx1 > SDL_RS90_WIDTH) sx1 = SDL_RS90_WIDTH;
++               for (sx = sx0; sx < sx1; sx++)
++               {
++                  Uint32 *row_hi = dstpix + (X8_PANEL_H - 1 - (X8_OFF_X + 2 * sx)) * dpitch;
++                  Uint32 *row_lo = row_hi - dpitch;
++                  const Uint32 *col = sp + sx;
++                  for (sy = sy0; sy < sy1; sy++)
++                  {
++                     Uint32 v = col[sy * spitch];
++                     int dx = 2 * sy;
++                     row_hi[dx]     = v;
++                     row_hi[dx + 1] = v;
++                     row_lo[dx]     = v;
++                     row_lo[dx + 1] = v;
++                  }
 +               }
 +            }
 +         }
 +      }
 +   }
++
 +   if (SDL_MUSTLOCK(dst))
 +      SDL_UnlockSurface(dst);
 +   SDL_Flip(dst);
++   if (perf)
++      x8_perf_sample(t_start, x8_now_ms());
 +}
 +#endif
 +
  /* Image interpolation START */
  
  static void sdl_rs90_scale_frame16_integer(sdl_rs90_video_t *vid,
-@@ -718,6 +852,13 @@
+@@ -718,6 +987,13 @@
     if (vid->osd_font)
        bitmapfont_free_lut(vid->osd_font);
  
@@ -175,13 +317,16 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
     free(vid);
  }
  
-@@ -868,6 +1009,29 @@
+@@ -868,6 +1144,32 @@
     vid->ff_frame_time_min = 16667;
  #endif
  
 +#if defined(X8)
 +   vid->display = SDL_SetVideoMode(
-+         X8_PANEL_W, X8_PANEL_H, 32, SDL_SWSURFACE);
++         X8_PANEL_W, X8_PANEL_H, 16, SDL_SWSURFACE);
++   if (!vid->display)
++      vid->display = SDL_SetVideoMode(
++            X8_PANEL_W, X8_PANEL_H, 32, SDL_SWSURFACE);
 +   if (!vid->display)
 +   {
 +      RARCH_ERR("[SDL1/X8] Failed to init panel surface: %s.\n", SDL_GetError());
@@ -205,7 +350,7 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
     vid->screen = SDL_SetVideoMode(
           SDL_RS90_WIDTH, SDL_RS90_HEIGHT,
           video->rgb32 ? 32 : 16,
-@@ -878,6 +1042,7 @@
+@@ -878,6 +1180,7 @@
        RARCH_ERR("[SDL1] Failed to init SDL surface: %s.\n", SDL_GetError());
        goto error;
     }
@@ -213,7 +358,7 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
  
     vid->content_width   = SDL_RS90_WIDTH;
     vid->content_height  = SDL_RS90_HEIGHT;
-@@ -1001,6 +1166,23 @@
+@@ -1001,6 +1304,23 @@
     }
  
     /* Attempt to change video mode */
@@ -237,7 +382,7 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
     vid->screen = SDL_SetVideoMode(
           SDL_RS90_WIDTH, SDL_RS90_HEIGHT,
           rgb32 ? 32 : 16,
-@@ -1032,6 +1214,7 @@
+@@ -1032,6 +1352,7 @@
  
        vid->mode_valid = true;
     }
@@ -245,7 +390,7 @@ diff -ruN a/gfx/drivers/sdl_rs90_gfx.c b/gfx/drivers/sdl_rs90_gfx.c
  }
  
  static void sdl_rs90_blit_frame16(sdl_rs90_video_t *vid,
-@@ -1180,7 +1363,11 @@
+@@ -1180,7 +1501,11 @@
     if (SDL_MUSTLOCK(vid->screen))
        SDL_UnlockSurface(vid->screen);
  
