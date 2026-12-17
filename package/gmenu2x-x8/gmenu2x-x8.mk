@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-GMENU2X_X8_VERSION = 8954849
+GMENU2X_X8_VERSION = be46317
 GMENU2X_X8_SITE = $(TOPDIR)/../GMenu2X_X8
 GMENU2X_X8_SITE_METHOD = local
 GMENU2X_X8_LICENSE = GPL-2.0+
