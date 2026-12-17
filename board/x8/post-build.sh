@@ -72,7 +72,7 @@ for ipk_link in "$MAIN_DIR"/gmenu2x/sections/emulators/*.lnk; do
     link_name="${ipk_link##*/}"
     link_name="${link_name%.lnk}"
     if [ -f "$MAIN_DIR/icons/$link_name.png" ] && ! grep -q '^icon=' "$ipk_link"; then
-        printf 'icon=/mnt/gmenu2x/icons/%s.png\n' "$link_name" >> "$ipk_link"
+        printf 'icon=/mnt/icons/%s.png\n' "$link_name" >> "$ipk_link"
     fi
 done
 

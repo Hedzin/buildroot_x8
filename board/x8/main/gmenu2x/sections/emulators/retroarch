@@ -1,4 +1,4 @@
 title=RetroArch
 description=RetroArch libretro frontend
 exec=/mnt/emus/retroarch/retroarch
-icon=/mnt/gmenu2x/icons/retroarch.png
+icon=/mnt/icons/retroarch.png
