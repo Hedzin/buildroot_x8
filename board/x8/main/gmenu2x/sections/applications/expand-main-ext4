@@ -1,4 +1,5 @@
 title=Expand MAIN (EXT4)
 description=Grow the EXT4 MAIN partition to fill the SD card on next boot
 exec=/usr/sbin/x8-firstboot
+icon=skin:icons/configure.png
 params=expand

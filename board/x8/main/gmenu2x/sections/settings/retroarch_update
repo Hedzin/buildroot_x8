@@ -1,5 +1,6 @@
 title=RetroArch update
 description=Update list of cores (see logs)
 exec=/usr/bin/retroarch-setup
+icon=skin:icons/configure.png
 params=update
 terminal=true
