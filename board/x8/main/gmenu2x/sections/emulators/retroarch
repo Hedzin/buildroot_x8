@@ -1,0 +1,3 @@
+title=RetroArch
+description=RetroArch libretro frontend
+exec=/mnt/emus/retroarch/retroarch

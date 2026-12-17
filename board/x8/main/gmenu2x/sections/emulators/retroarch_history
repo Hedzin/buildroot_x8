@@ -1,0 +1,4 @@
+title=RetroArch last-played
+description=Launch last content from RA history
+exec=/usr/bin/retroarch-setup
+params=history
