@@ -44,11 +44,9 @@ if [ -d "$BOARD_DIR/main" ]; then
 fi
 if [ -d "$TARGET_DIR/mnt/gmenu2x" ]; then
     cp -a "$TARGET_DIR/mnt/gmenu2x/." "$MAIN_DIR/gmenu2x/"
-    rm -rf "$TARGET_DIR/mnt/gmenu2x"
 fi
 if [ -f "$TARGET_DIR/mnt/.volume.conf" ]; then
     cp -a "$TARGET_DIR/mnt/.volume.conf" "$MAIN_DIR/.volume.conf"
-    rm -f "$TARGET_DIR/mnt/.volume.conf"
 fi
 mkdir -p "$TARGET_DIR/mnt"
 ln -sfn mnt/roms "$TARGET_DIR/roms"
