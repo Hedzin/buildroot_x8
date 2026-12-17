@@ -66,16 +66,6 @@ if [ -d "$MAIN_DIR/pkgs" ]; then
     rm -rf "$IPK_TMP"
 fi
 
-# Attach per-emulator icons to the .lnk files extracted from IPK packages.
-for ipk_link in "$MAIN_DIR"/gmenu2x/sections/emulators/*.lnk; do
-    [ -f "$ipk_link" ] || continue
-    link_name="${ipk_link##*/}"
-    link_name="${link_name%.lnk}"
-    if [ -f "$MAIN_DIR/icons/$link_name.png" ] && ! grep -q '^icon=' "$ipk_link"; then
-        printf 'icon=/mnt/icons/%s.png\n' "$link_name" >> "$ipk_link"
-    fi
-done
-
 chmod 0755 "$TARGET_DIR/usr/sbin/x8-firstboot" "$TARGET_DIR/usr/bin/retroarch-setup"
 
 # Boot partition files for genimage (inputpath is BINARIES_DIR).
